@@ -2,8 +2,9 @@
 
 ## VW_Flash
 
-Portions of this application (`backend/connections/`, and the ECU polling
-protocol implemented in `backend/logger_engine.py`) are adapted from
+Portions of this application (`backend/connections/`, the ECU polling
+protocol implemented in `backend/logger_engine.py`, and the parameter files in
+`configs/`, which are unmodified copies) are taken or adapted from
 [VW_Flash](https://github.com/bri3d/VW_Flash) by Brian Ledbetter and
 contributors, and from the HSL logging protocol documented there as
 originating in [SimosHighSpeedLogger](https://github.com/joeFischetti/SimosHighSpeedLogger)

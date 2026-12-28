@@ -126,3 +126,10 @@ needs the ECU's application software to already contain a compatible
 logging patch); `parameters_22.csv` is for the slower standard-UDS `22`
 mode, which the app currently does not implement (see logger_engine.py's
 docstring — only 3E/HSL is ported).
+
+## License
+
+[MIT](LICENSE): anyone can use, change and fork it. The parts taken from
+VW_Flash (`backend/connections/`, `configs/`, and the protocol in
+`backend/logger_engine.py`) stay under BSD-2-Clause, see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

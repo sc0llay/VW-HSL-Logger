@@ -1,0 +1,53 @@
+name: Build Windows exe
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      # 32-bit on purpose: J2534 driver DLLs (e.g. op20pt32.dll) are 32-bit
+      # and cannot be loaded by a 64-bit process.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          architecture: x86
+      - run: python -m pip install -r requirements.txt pyinstaller==6.21.0
+      - run: python verify_backend.py
+      - run: python -m PyInstaller build.spec
+      - name: Check the exe is 32-bit and starts
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path dist/VW-HSL-Logger.exe
+          $b = [IO.File]::ReadAllBytes($exe)
+          $machine = [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 0x3C) + 4)
+          if ($machine -ne 0x14c) { throw "Not an x86 exe: $machine" }
+          mkdir smoke | Out-Null
+          Copy-Item $exe smoke/
+          $p = Start-Process smoke/VW-HSL-Logger.exe -PassThru
+          Start-Sleep 25
+          if (Test-Path smoke/app.log) { Get-Content smoke/app.log }
+          $p.Refresh()
+          if ($p.HasExited) { throw "Exited early with code $($p.ExitCode)" }
+          $w = Get-Process VW-HSL-Logger | Where-Object MainWindowTitle
+          "Window: $($w.MainWindowTitle)"
+          if ($w.MainWindowTitle -ne "VW HSL Logger") { throw "Main window not found" }
+          if (-not (Test-Path smoke/configs/parameters_3e_S50.csv)) { throw "configs not seeded" }
+          Get-Process VW-HSL-Logger | Stop-Process -Force
+      - uses: actions/upload-artifact@v7
+        with:
+          name: VW-HSL-Logger
+          path: |
+            dist/VW-HSL-Logger.exe
+            LICENSE
+            THIRD_PARTY_NOTICES.md
+          if-no-files-found: error
