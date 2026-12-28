@@ -219,7 +219,7 @@
     var now = state.logStartMs ? (taken - state.logStartMs) : 0;
     state.channels.forEach(function (c) {
       var v = sample[c.name];
-      if (v === undefined) return;
+      if (v === undefined || v === null) return;  // null: not supported by this ECU
       var buf = state.history[c.name];
       buf.push({ t: now, v: v });
       if (buf.length > HISTORY_MAX_POINTS) buf.shift();
@@ -433,7 +433,7 @@
     var t = state.table;
     if (!t.cells) return;
     var xv = sample[t.x], yv = sample[t.y], zv = sample[t.z];
-    if (!isFinite(xv) || !isFinite(yv) || !isFinite(zv)) return;
+    if (![xv, yv, zv].every(Number.isFinite)) return;
     var xi = nearestIdx(t.xBins, xv);
     var yi = nearestIdx(t.yBins, yv);
     var cell = t.cells[xi][yi];

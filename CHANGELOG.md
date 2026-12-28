@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.1.0
+
+**Added**
+- Mode 22 logging on real ECUs, stock or patched, including the default
+  `parameters_22.csv`. The requests and scaling match VW_Flash's.
+- Channels the ECU does not support are left blank instead of showing 0, and do
+  not stop the others from logging.
+- 20 more parameter lists: mode 22 (including Mk8 and imperial) and HSL for A05,
+  H6G, H85, LB6, O20, O30, S50 and V30.
+
+**Changed**
+- The mode is chosen from the config file, so there is nothing new to set.
+- An update adds its new parameter files to an existing `configs/` folder. Files
+  already there are never changed.
+- If an ECU rejects HSL logging, the message suggests a mode 22 config.
+
 ## 1.0.0
 
 The look, the ECU requests, the J2534 call order and the CSV log format are

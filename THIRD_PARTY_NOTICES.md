@@ -3,8 +3,8 @@
 ## VW_Flash
 
 Portions of this application (`backend/connections/`, the ECU polling
-protocol implemented in `backend/logger_engine.py`, and the parameter files in
-`configs/`, which are unmodified copies) are taken or adapted from
+protocol implemented in `backend/logger_engine.py`, and the `parameters_*.csv`
+files in `configs/`, which are unmodified copies) are taken or adapted from
 [VW_Flash](https://github.com/bri3d/VW_Flash) by Brian Ledbetter and
 contributors, and from the HSL logging protocol documented there as
 originating in [SimosHighSpeedLogger](https://github.com/joeFischetti/SimosHighSpeedLogger)
@@ -39,6 +39,12 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## Community parameter lists
+
+`configs/pid_list_*.csv` are community-shared channel lists. Their author and
+licence are not known, so this project's MIT licence does not cover them. If one
+is yours and you want it credited or removed, please open an issue.
 
 ## Everything else in the exe
 

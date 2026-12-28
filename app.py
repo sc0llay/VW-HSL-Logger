@@ -23,7 +23,7 @@ import webview
 from backend.logger_engine import LoggerEngine, list_available_configs
 from backend.simulated_engine import SimulatedEngine
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 UI_PUSH_HZ = 30
 DEFAULT_FPS = 20
@@ -89,17 +89,16 @@ def _setup_logging():
 
 
 def _ensure_configs_dir():
-    # First run of a packaged build: seed the writable configs/ folder next
-    # to the exe from the bundled defaults, so users can see the shipped
-    # parameter CSVs immediately and drop their own alongside them.
+    # Packaged build: put the shipped parameter CSVs in the writable configs/
+    # folder next to the exe, where users can edit them and add their own.
+    # Only missing files are copied, so an update brings its new ones without
+    # touching any that are already there.
     os.makedirs(CONFIGS_DIR, exist_ok=True)
-    if os.listdir(CONFIGS_DIR):
-        return
     bundled_defaults = os.path.join(BUNDLE_DIR, "configs")
     if not os.path.isdir(bundled_defaults):
         return
     for name in os.listdir(bundled_defaults):
-        if name.endswith(".csv"):
+        if name.endswith(".csv") and not os.path.exists(os.path.join(CONFIGS_DIR, name)):
             shutil.copy(os.path.join(bundled_defaults, name), os.path.join(CONFIGS_DIR, name))
 
 
@@ -211,7 +210,6 @@ class Api:
                 self.row_count = 0
                 self.sample_queue = queue.Queue()
                 self.engine.start(
-                    mode="HSL",
                     fps=fps if fps > 0 else DEFAULT_FPS,
                     sample_callback=self._on_sample,
                     csv_enabled=True,

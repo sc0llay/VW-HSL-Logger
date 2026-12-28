@@ -6,7 +6,7 @@ Equation/assignment scaling, reported-torque calc) can be built and
 exercised without a physical connection.
 
 Subclasses LoggerEngine and overrides only the pieces that talk to real
-hardware (connect/disconnect, the HSL setup request, and the per-frame
+hardware (connect/disconnect, preparing the ECU, and the per-frame
 poll), so everything else -- parameter CSV loading, threading, CSV output,
 Equation evaluation for computed/virtual channels, assignment values, and
 the HP/TQ calc -- is exercised exactly as it will be against real hardware.
@@ -22,7 +22,6 @@ assignment values, exactly as in LoggerEngine, so those keep working too.
 import math
 import random
 import time
-from datetime import datetime
 
 from .logger_engine import LoggerEngine
 
@@ -41,7 +40,7 @@ class SimulatedEngine(LoggerEngine):
         self.stop()
         self.conn = None
 
-    def _send_hsl_setup_request(self):
+    def _prepare_ecu(self):
         # No ECU to configure in simulated mode; just seed per-channel
         # sine parameters so each run looks the same and channels don't
         # all move in lockstep.
@@ -71,7 +70,4 @@ class SimulatedEngine(LoggerEngine):
             p["value"] = round(val, 2)
             self.assignment_values["x"] = val
 
-        sample = {"time": datetime.now().isoformat()}
-        for p in self.params:
-            sample[p["name"]] = p["value"]
-        return sample
+        return self._make_sample()

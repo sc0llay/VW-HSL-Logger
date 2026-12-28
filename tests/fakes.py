@@ -39,3 +39,33 @@ def make_reply(params, seed):
         else:
             out += bytes(rng.randrange(256) for _ in range(p["length"]))
     return bytes(out)
+
+
+class FakeEcu22(ScriptedConnection):
+    """Answers mode 22 requests from {identifier: bytes}.
+
+    unsupported="omit" leaves unknown identifiers out of the reply,
+    "refuse" answers the whole request with requestOutOfRange.
+    """
+
+    def __init__(self, values, unsupported="omit", max_ids=99):
+        super().__init__([])
+        self.values = values
+        self.unsupported = unsupported
+        self.max_ids = max_ids
+        self.connected = True
+
+    def wait_frame(self, timeout=4):
+        if self.replies:
+            return self.replies.pop(0)
+        if not self.connected:
+            return None
+        request = self.sent[-1]
+        assert request[0] == 0x22
+        ids = [request[i : i + 2].hex() for i in range(1, len(request), 2)]
+        if len(ids) > self.max_ids:
+            return b"\x7f\x22\x13"
+        known = [i for i in ids if i in self.values]
+        if not known or (self.unsupported == "refuse" and known != ids):
+            return b"\x7f\x22\x31"
+        return b"\x62" + b"".join(bytes.fromhex(i) + self.values[i] for i in known)

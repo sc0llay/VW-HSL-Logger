@@ -82,11 +82,23 @@ def test_rejected_setup_raises(tmp_path):
         engine.start()
 
 
-def test_mode_22_config_never_reaches_the_ecu(tmp_path):
-    engine = engine_with(tmp_path, [], os.path.join(CONFIGS, "parameters_22.csv"))
-    with pytest.raises(ValueError, match="parameters_3e_"):
+@pytest.mark.parametrize("address", ["0x0c", "0x2032"])
+def test_unreadable_or_mixed_addresses_never_reach_the_ecu(tmp_path, address):
+    config = write_config(
+        tmp_path, "A,V,x,0xd0001234,1,FALSE,0,1,TRUE,", "B,V,x,%s,1,FALSE,0,1,TRUE," % address
+    )
+    engine = engine_with(tmp_path, [], config)
+    with pytest.raises(ValueError, match="B: address"):
         engine.start()
     assert engine.conn.sent == []
+
+
+@pytest.mark.parametrize("name", list_available_configs(CONFIGS))
+def test_every_shipped_config_loads_in_its_own_mode(name):
+    engine = LoggerEngine()
+    params = engine.load_param_csv(os.path.join(CONFIGS, name))
+    assert engine.config_mode() == ("22" if "_22" in name else "HSL")
+    assert len({p["name"] for p in params}) == len(params)
 
 
 def test_negative_signed_float(tmp_path):
