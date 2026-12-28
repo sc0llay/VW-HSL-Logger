@@ -51,7 +51,7 @@ jobs:
           mkdir release | Out-Null
           Copy-Item dist/VW-HSL-Logger.exe, LICENSE, THIRD_PARTY_LICENSES.txt release/
           $hash = (Get-FileHash release/VW-HSL-Logger.exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  VW-HSL-Logger.exe" | Out-File release/SHA256SUMS.txt -Encoding ascii
+          "$hash  VW-HSL-Logger.exe`n" | Out-File release/SHA256SUMS.txt -Encoding ascii -NoNewline
           Get-Content release/SHA256SUMS.txt
       - uses: actions/upload-artifact@v7
         with:
