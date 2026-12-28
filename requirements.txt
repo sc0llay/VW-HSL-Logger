@@ -1,0 +1,9 @@
+udsoncan
+pyserial
+pywebview
+
+# Windows-only, needed by pywebview's edgechromium (WebView2) backend:
+# pythonnet ; sys_platform == 'win32'
+
+# Packaging (task 4):
+# pyinstaller

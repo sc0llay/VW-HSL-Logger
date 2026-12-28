@@ -1,0 +1,11 @@
+.venv/
+venv/
+logs/*.csv
+__pycache__/
+*.pyc
+app.log
+build/
+dist/
+*.spec.bak
+.DS_Store
+Thumbs.db

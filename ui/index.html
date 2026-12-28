@@ -1,0 +1,86 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>VW HSL Logger</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div id="app">
+
+  <div class="tabs">
+    <div class="tab active" data-tab="live">Live</div>
+    <div class="tab" data-tab="table">Table</div>
+    <div class="tab" data-tab="setup">Setup</div>
+  </div>
+
+  <div class="topbar">
+    <span class="pill"><span class="dot" id="connDot"></span><span id="connText">Disconnected</span></span>
+    <span class="pill" id="configPill">No config loaded</span>
+    <span class="spacer"></span>
+    <button class="btn primary" id="startStopBtn" disabled>Start log</button>
+    <span class="pill" id="logStatusPill" style="display:none;">00:00 &middot; 0 rows</span>
+  </div>
+
+  <div class="pages">
+
+    <div class="page show" data-page="live">
+      <div class="panel-h">
+        <h3>Live graph</h3>
+        <span class="n" id="graphWindowLabel">last 20s</span>
+      </div>
+      <div class="legend" id="legend"></div>
+      <canvas id="graph" height="200"></canvas>
+      <div class="chpick" id="channelPicker"></div>
+      <div class="panel-h" style="border-top:0.5px solid var(--border);">
+        <h3>Live values</h3>
+      </div>
+      <div class="tiles" id="tiles"></div>
+    </div>
+
+    <div class="page" data-page="table">
+      <div class="panel-h">
+        <h3>Table view</h3>
+        <span class="axsel">X <select id="axisX"></select></span>
+        <span class="axsel">Y <select id="axisY"></select></span>
+        <span class="axsel">Z <select id="axisZ"></select></span>
+        <span class="n" id="tableFillLabel">0 / 0 cells filled</span>
+        <button class="btn" id="clearTableBtn" style="margin-left:8px;">Clear</button>
+      </div>
+      <div class="tablewrap" id="tableWrap">
+        <div class="empty-note">Connect and select X / Y / Z channels to start binning live data.</div>
+      </div>
+    </div>
+
+    <div class="page" data-page="setup">
+      <div class="setup-form">
+        <div class="errbox" id="setupError"></div>
+        <div>
+          <div class="field-label">Interface</div>
+          <select id="ifaceSelect">
+            <option value="Simulated">Simulated (no hardware)</option>
+            <option value="J2534">J2534 (Tactrix / Macchina A0)</option>
+            <option value="USBISOTP">USB-ISOTP (Macchina A0)</option>
+          </select>
+        </div>
+        <div id="ifacePathRow" style="display:none;">
+          <div class="field-label" id="ifacePathLabel">Device path</div>
+          <input type="text" id="ifacePath" placeholder="COM5" />
+        </div>
+        <div>
+          <div class="field-label">Parameter config</div>
+          <select id="configSelect"></select>
+        </div>
+        <div>
+          <div class="field-label">Poll rate (fps)</div>
+          <input type="number" id="fpsInput" value="20" min="1" max="100" />
+        </div>
+        <button class="btn primary" id="connectBtn" style="align-self:flex-start;">Connect</button>
+      </div>
+    </div>
+
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
