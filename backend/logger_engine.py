@@ -23,12 +23,18 @@ Differences from upstream simos_hsl.py:
     is kept. The accelerometer-based HP/TQ mode and the log-trigger config
     file are not ported (deferred future work, along with further math
     channels).
+  - Equations go through backend/equation.py instead of eval(), because
+    parameter CSVs are shared between users.
 """
 
 import csv
 import glob
+import io
 import logging
+import math
 import os
+import queue
+import re
 import struct
 import threading
 import time
@@ -36,21 +42,38 @@ from datetime import datetime
 from typing import Callable, Optional
 
 from .connections.connection_setup import connection_setup
+from .equation import evaluate
 
 logger = logging.getLogger("LoggerEngine")
+
+# The USB-ISOTP connection waits up to 10 s for a reply, whatever it is asked.
+LONGEST_REPLY_WAIT = 11
+WARNING_INTERVAL = 5
 
 
 def _safe_float(value, default=None):
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError):
         return default
+    return number if math.isfinite(number) else default
+
+
+def _read_config(path):
+    """Return (text, encoding). Shipped CSVs are UTF-8, Excel may add a BOM or
+    save as cp1252."""
+    with open(path, "rb") as f:
+        data = f.read()
+    try:
+        return data.decode("utf-8-sig"), "utf-8"
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace"), "cp1252"
 
 
 def list_available_configs(configs_dir):
     """Return sorted basenames of parameter CSVs found in configs_dir."""
     return sorted(
-        os.path.basename(p) for p in glob.glob(os.path.join(configs_dir, "*.csv"))
+        os.path.basename(p) for p in glob.glob(os.path.join(glob.escape(configs_dir), "*.csv"))
     )
 
 
@@ -64,11 +87,16 @@ class LoggerEngine:
         self.assignment_values = {}
         self.memory_offset = 0xB001E700
 
-        self._kill = threading.Event()
+        self.last_error = None  # why the poll thread ended by itself, if it did
+
+        self._kill = threading.Event()  # replaced for every run, see start()
         self._poll_thread = None
+        self._resync = True
+        self._last_warning = None
         self._sample_callback: Optional[Callable[[dict], None]] = None
         self._csv_file = None
         self._csv_path = None
+        self._encoding = "utf-8"
         self._fps = 20
 
     # ---------------------------------------------------------------- #
@@ -81,39 +109,28 @@ class LoggerEngine:
         Enabled, Assign To, ...). Rows with Enabled != TRUE are dropped."""
         params = []
         assignments = {}
-        with open(path, "r", newline="") as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                enabled = row.get("Enabled", "TRUE").strip().upper() == "TRUE"
-                if not enabled:
-                    continue
+        text, encoding = _read_config(path)
+        reader = csv.DictReader(io.StringIO(text, newline=""))
+        for row in reader:
+            try:
+                param = self._parse_row(row)
+            except (AttributeError, KeyError, ValueError) as exc:
+                raise ValueError(
+                    "%s, line %d: missing or invalid value (%s)"
+                    % (os.path.basename(path), reader.line_num, exc)
+                ) from exc
+            if param is None:
+                continue
 
-                addr_hex = row["Address"].strip().lower().replace("0x", "")
-                param = {
-                    "name": row["Name"].strip(),
-                    "unit": row.get("Unit", "").strip(),
-                    "equation": row["Equation"].strip().lower(),
-                    "address": addr_hex,
-                    "length": int(row["Length"]),
-                    "signed": row["Signed"].strip().upper() == "TRUE",
-                    "prog_min": _safe_float(row.get("ProgMin"), 0.0),
-                    "prog_max": _safe_float(row.get("ProgMax"), 0.0),
-                    "warn_min": _safe_float(row.get("WarnMin")),
-                    "warn_max": _safe_float(row.get("WarnMax")),
-                    "virtual": addr_hex in ("ffff", "ffffffff"),
-                    "value": 0.0,
-                    "raw": 0.0,
-                }
-                idx = len(params)
-                params.append(param)
-
-                assign_to = (row.get("Assign To") or "").strip().lower()
-                if assign_to and assign_to not in ("x", "e"):
-                    assignments[assign_to] = idx
+            assign_to = (row.get("Assign To") or "").strip().lower()
+            if assign_to and assign_to not in ("x", "e"):
+                assignments[assign_to] = len(params)
+            params.append(param)
 
         if not params:
             raise ValueError("No enabled parameters found in %s" % path)
 
+        self._encoding = encoding
         self.params = params
         self.assignments = assignments
         self.assignment_values = {}
@@ -125,15 +142,43 @@ class LoggerEngine:
         )
         return params
 
+    @staticmethod
+    def _parse_row(row):
+        """Turn one CSV row into a parameter dict, or None if it is disabled."""
+        if (row.get("Enabled") or "TRUE").strip().upper() != "TRUE":
+            return None
+        address = row["Address"].strip().lower().replace("0x", "")
+        return {
+            "name": row["Name"].strip(),
+            "unit": (row.get("Unit") or "").strip(),
+            "equation": row["Equation"].strip().lower(),
+            "address": address,
+            "length": int(row["Length"]),
+            "signed": row["Signed"].strip().upper() == "TRUE",
+            "prog_min": _safe_float(row.get("ProgMin"), 0.0),
+            "prog_max": _safe_float(row.get("ProgMax"), 0.0),
+            "warn_min": _safe_float(row.get("WarnMin")),
+            "warn_max": _safe_float(row.get("WarnMax")),
+            "virtual": address in ("ffff", "ffffffff"),
+            "value": 0.0,
+            "raw": 0.0,
+        }
+
     # ---------------------------------------------------------------- #
     # Connection
     # ---------------------------------------------------------------- #
 
     def connect(self, interface, interface_path=None, txid=0x7E0, rxid=0x7E8):
-        self.conn = connection_setup(
-            interface, txid=txid, rxid=rxid, interface_path=interface_path
-        )
-        self.conn.open()
+        self.conn = connection_setup(interface, txid=txid, rxid=rxid, interface_path=interface_path)
+        try:
+            self.conn.open()
+        except Exception:
+            conn, self.conn = self.conn, None
+            try:
+                conn.close()
+            except Exception:
+                logger.debug("Clean-up after failed open", exc_info=True)
+            raise
         logger.info("Connected via %s (%s)", interface, interface_path)
 
     def disconnect(self):
@@ -159,20 +204,32 @@ class LoggerEngine:
             raise RuntimeError("No parameter CSV loaded")
         if self.conn is None:
             raise RuntimeError("Not connected")
-        if self._poll_thread is not None and self._poll_thread.is_alive():
-            raise RuntimeError("Already running")
+        if self._poll_thread is not None:
+            # After stop(), the previous run may still be waiting for a reply.
+            # Starting now would put two threads on one ECU link.
+            if self._kill.is_set():
+                self._poll_thread.join(timeout=LONGEST_REPLY_WAIT)
+            if self._poll_thread.is_alive():
+                raise RuntimeError("Already running")
+            self._poll_thread = None
 
         self.mode = mode.upper()
         self._fps = fps if fps and fps > 0 else 0
         self._sample_callback = sample_callback
-        self._kill.clear()
+        self._kill = threading.Event()
+        self._resync = True
+        self._last_warning = None
+        self.last_error = None
 
         self._send_hsl_setup_request()
 
+        self._close_csv()  # still open if the last run ended with an error
         if csv_enabled:
             self._open_csv(log_prefix)
 
-        self._poll_thread = threading.Thread(target=self._poll_loop, daemon=True)
+        self._poll_thread = threading.Thread(
+            target=self._poll_loop, args=(self._kill,), daemon=True
+        )
         self._poll_thread.start()
         logger.info("Logging started: mode=%s fps=%s", self.mode, fps)
 
@@ -180,7 +237,8 @@ class LoggerEngine:
         self._kill.set()
         if self._poll_thread is not None:
             self._poll_thread.join(timeout=2)
-            self._poll_thread = None
+            if not self._poll_thread.is_alive():
+                self._poll_thread = None
         self._close_csv()
         logger.info("Logging stopped")
 
@@ -189,42 +247,71 @@ class LoggerEngine:
     # ---------------------------------------------------------------- #
 
     def _send_hsl_setup_request(self):
-        hsl_prefix = "3E32"
-        if self.mode == "HSL":
-            hsl_prefix = "3E02"
+        prefix = "3E02" if self.mode == "HSL" else "3E32"
 
         param_list = ""
         for p in self.params:
             if p["virtual"]:
                 continue
-            param_list += "0"
-            param_list += str(p["length"])[0:1]
-            param_list += p["address"]
+            if not re.fullmatch("[0-9a-f]{8}", p["address"]) or not 1 <= p["length"] <= 9:
+                raise ValueError(
+                    "%s: address %s cannot be read in 3E/HSL mode. Choose a "
+                    "parameters_3e_*.csv config that matches your ECU software."
+                    % (p["name"], p["address"])
+                )
+            param_list += "0%d%s" % (p["length"], p["address"])
         param_list += "00"
 
-        full_request = (
-            hsl_prefix
-            + hex(self.memory_offset).lstrip("0x")
-            + hex(int(len(param_list) / 2)).lstrip("0x").zfill(4)
-            + param_list
+        full_request = "%s%08x%04x%s" % (
+            prefix,
+            self.memory_offset,
+            len(param_list) // 2,
+            param_list,
         )
         logger.debug("Sending HSL setup request: %s", full_request)
         results = self._send_raw(bytes.fromhex(full_request))
         if results is None or results.hex()[0:2].lower() != "7e":
             raise RuntimeError(
-                "ECU rejected HSL setup request: %s"
-                % (results.hex() if results else "no response")
+                "ECU rejected HSL setup request: %s" % (results.hex() if results else "no response")
             )
         logger.debug("HSL list created: %s", results.hex())
 
     def _send_raw(self, data, timeout=4):
+        if self._resync:
+            # A reply that arrives after its timeout would otherwise be taken
+            # as the answer to this request, and to every one after it.
+            self._discard_queued_replies()
         self.conn.send(data)
-        return self.conn.wait_frame(timeout=timeout)
+        results = self.conn.wait_frame(timeout=timeout)
+        self._resync = results is None
+        return results
 
-    def _poll_loop(self):
+    def _discard_queued_replies(self):
+        rxqueue = getattr(self.conn, "rxqueue", None)
+        try:
+            while rxqueue is not None:
+                rxqueue.get_nowait()
+        except queue.Empty:
+            pass
+
+    def _warn(self, message, *args):
+        # Rate limited: a lost ECU would otherwise fill app.log at poll rate.
+        now = time.monotonic()
+        if self._last_warning is None or now - self._last_warning >= WARNING_INTERVAL:
+            self._last_warning = now
+            logger.warning(message, *args)
+
+    def _poll_loop(self, kill):
+        try:
+            self._poll_until(kill)
+        except Exception as exc:
+            logger.exception("Logging stopped by an error")
+            self.last_error = str(exc) or type(exc).__name__
+
+    def _poll_until(self, kill):
         next_frame_time = time.time()
         delay = (1 / self._fps) if self._fps else 0.0
-        while not self._kill.is_set():
+        while not kill.is_set():
             now = time.time()
             if now < next_frame_time:
                 time.sleep(min(0.005, next_frame_time - now))
@@ -236,10 +323,10 @@ class LoggerEngine:
             try:
                 sample = self._poll_once()
             except Exception as exc:
-                logger.warning("Poll error: %s", exc)
+                self._warn("Poll error: %s", exc)
                 continue
 
-            if sample is None:
+            if sample is None or kill.is_set():
                 continue
 
             self._set_assignment_values()
@@ -257,10 +344,15 @@ class LoggerEngine:
             logger_prefix = "3e04"
             logger_suffix = "FFFF"
 
-        request = logger_prefix + hex(self.memory_offset).lstrip("0x") + logger_suffix
+        request = "%s%08x%s" % (logger_prefix, self.memory_offset, logger_suffix)
         results = self._send_raw(bytes.fromhex(request))
         if results is None:
-            logger.warning("No response from ECU")
+            self._warn("No response from ECU")
+            return None
+        if len(results) < 2 or results.startswith(b"\x7f\x3e"):
+            # Empty: the interface was lost. 7F 3E xx: the ECU refused the
+            # request. Neither holds channel data.
+            self._warn("Invalid response from ECU: %s", results.hex() or "empty")
             return None
 
         hexresults = results.hex()[2:]  # drop the 1-byte 3E-response-mode echo
@@ -275,9 +367,11 @@ class LoggerEngine:
             n = p["length"] * 2
             val, hexresults = hexresults[:n], hexresults[n:]
 
-            rawval = int.from_bytes(bytearray.fromhex(val), "little", signed=p["signed"])
+            raw_bytes = bytes.fromhex(val)
             if p["length"] == 4:
-                rawval = struct.unpack("f", int(rawval).to_bytes(4, "little"))[0]
+                rawval = struct.unpack("<f", raw_bytes.ljust(4, b"\0"))[0]
+            else:
+                rawval = int.from_bytes(raw_bytes, "little", signed=p["signed"])
 
             self._set_pid_value(p, rawval)
 
@@ -290,7 +384,7 @@ class LoggerEngine:
         self.assignment_values["x"] = raw
         param["raw"] = raw
         try:
-            param["value"] = round(eval(param["equation"], self.assignment_values), 2)
+            param["value"] = round(evaluate(param["equation"], self.assignment_values), 2)
         except Exception:
             param["value"] = 0.0
 
@@ -321,18 +415,21 @@ class LoggerEngine:
     def _open_csv(self, log_prefix):
         os.makedirs(self.log_dir, exist_ok=True)
         ts = datetime.now().strftime("%Y%m%d-%H%M%S")
-        self._csv_path = os.path.join(self.log_dir, "%s%s.csv" % (log_prefix, ts))
+        base = os.path.join(self.log_dir, log_prefix + ts)
+        self._csv_path = base + ".csv"
+        n = 2
+        while os.path.exists(self._csv_path):  # two logs within one second
+            self._csv_path = "%s-%d.csv" % (base, n)
+            n += 1
         header = "Time," + ",".join(p["name"] for p in self.params)
         divider = "0," + ",".join("0" for _ in self.params)
-        self._csv_file = open(self._csv_path, "a", newline="")
+        self._csv_file = open(self._csv_path, "a", newline="", encoding=self._encoding)
         self._csv_file.write(header + "\n")
         self._csv_file.write(divider + "\n")
         logger.info("Opened log file: %s", self._csv_path)
 
     def _write_csv_row(self, sample):
-        row = sample["time"] + "," + ",".join(
-            str(sample[p["name"]]) for p in self.params
-        )
+        row = sample["time"] + "," + ",".join(str(sample[p["name"]]) for p in self.params)
         self._csv_file.write(row + "\n")
         self._csv_file.flush()
 

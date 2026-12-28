@@ -1,118 +1,55 @@
 # VW HSL Logger
 
-A standalone Windows desktop app for live-logging VW/Audi Simos18-family ECU
-data over the same ISO-TP/UDS connection [VW_Flash](https://github.com/bri3d/VW_Flash)
-uses for flashing, with a MoTeC i2-style UI: live multi-channel graphs, live
-value tiles, and a MoTeC-style binned table view with selectable X/Y/Z axes.
+A Windows desktop app that live-logs VW/Audi Simos18-family ECU data over the
+same ISO-TP/UDS connection [VW_Flash](https://github.com/bri3d/VW_Flash) uses,
+with live multi-channel graphs, value tiles and a binned table view.
 
-Ships as a single portable `.exe` — no installer, minimal dependencies.
+It is one portable 32-bit `.exe`: no installer.
 
-## Status: foundation complete, hardware untested
+![Live tab in Simulated mode](docs/live.png)
 
-The app runs end-to-end today in **Simulated** mode (synthetic data, no ECU
-or interface hardware required) — this is how it's been built and verified
-so far, entirely on macOS. It has **not yet been run against a real J2534
-or USB-ISOTP interface or a real ECU**, and the Windows `.exe` has not yet
-been built (PyInstaller doesn't cross-compile, so this needs to happen on
-Windows). That's the next step.
+> **Hardware status:** the v1.0 code is tested automatically against scripted ECU
+> replies and a stand-in J2534 driver, but this release has not been verified on
+> a real interface or car. Please [report](../../issues) what works and what does
+> not, with your ECU software version, interface and `app.log`.
 
-### What works right now
-- **Live tab**: scrolling multi-channel canvas graph with a channel
-  checklist (pick which of the loaded CSV's channels to plot, each gets a
-  color), plus a live-value tile grid for every enabled channel.
-- **Table tab**: MoTeC-style binned table — pick X, Y, and a Z (cell value)
-  channel from dropdowns; incoming samples are binned by nearest breakpoint
-  on X/Y and averaged into cells live, with a heatmap color scale and a
-  minimum-samples-per-cell threshold before a cell lights up.
-- **Setup tab**: pick interface (Simulated / J2534 / USB-ISOTP), device
-  path, parameter CSV, poll rate (fps), then Connect.
-- **Backend**: `LoggerEngine` reproduces VW_Flash's `simos_hsl.py` protocol
-  byte-for-byte (the `3E`/`HSL` bulk-read setup + poll sequence), decoding
-  with the same Equation/assignment scaling, HP/TQ calc, and CSV log format
-  — so log output stays compatible with any tooling built around
-  `simos_hsl.py`'s CSVs.
-- **Connections**: `backend/connections/` is vendored from VW_Flash
-  (BSD-2-Clause, see `THIRD_PARTY_NOTICES.md`) — `J2534Connection` and
-  `USBISOTPConnection` are wired in and should work as-is, but are
-  untested against real hardware from this dev environment.
+## Install
 
-### Explicitly deferred (do not build unless asked)
-- Additional workspace tabs beyond Live/Table/Setup.
-- Math channels beyond the existing HP/TQ calc.
-- Log-trigger-conditional recording (start/stop logging based on a PID
-  expression) — `simos_hsl.py` has this; this app currently just logs
-  continuously for the duration Start/Stop is toggled.
-- Editable table-axis breakpoints (currently auto-generated evenly across
-  each channel's CSV `ProgMin`/`ProgMax`, fixed at 12 bins).
+1. Download `VW-HSL-Logger.exe` from the [latest release](../../releases/latest).
+2. Put it in its own folder and run it. It creates `configs/`, `logs/` and
+   `app.log` beside itself. In a read-only folder it uses
+   `%LOCALAPPDATA%\VW-HSL-Logger` instead.
 
-## Project layout
+The exe is not code-signed, so Windows SmartScreen may warn the first time.
+`SHA256SUMS.txt` in the release lets you check the download.
 
-```
-app.py                    # pywebview entry point + JS-API bridge (Api class)
-backend/
-  connections/            # vendored from VW_Flash/lib/connections (BSD-2-Clause)
-  logger_engine.py        # LoggerEngine: real ECU polling, ported from simos_hsl.py
-  simulated_engine.py     # SimulatedEngine: synthetic data, no hardware needed
-  constants.py
-ui/
-  index.html, app.js, style.css   # dark MoTeC-derived theme, matches the
-                                    # user's other "SRE Tuner Tools" apps
-configs/                   # parameter_3e_*.csv files (channel definitions)
-logs/                      # CSV log output (gitignored)
-build.spec                 # PyInstaller spec, see "Building the .exe" below
-verify_backend.py          # headless backend sanity check (SimulatedEngine)
-THIRD_PARTY_NOTICES.md     # BSD-2-Clause attribution for VW_Flash-derived code
-```
+**You need**
+- Windows 10 or 11 with the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
+  (normally already installed).
+- For real logging: an ECU whose software contains a compatible HSL logging
+  patch, and one of these interfaces:
+  - **J2534**, with the vendor's 32-bit driver. The default DLL path is Tactrix
+    OpenPort 2.0; enter another path in Setup if yours differs.
+  - **USB-ISOTP** (e.g. Macchina A0) on a serial port such as `COM5`.
 
-## Setup (Windows)
+## Use
 
-```bash
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-```
+1. **Setup** tab: pick the interface, the parameter config that matches your ECU
+   software, and the poll rate, then **Connect**. `Simulated` needs no hardware.
+2. **Start log**. Each run writes a CSV to `logs/`.
+3. **Live** tab: choose which channels to plot; every channel has a value tile.
+4. **Table** tab: pick X, Y and Z channels. Samples are averaged into the nearest
+   cell, which lights up after two samples.
 
-`pythonnet` (commented out in `requirements.txt`) is needed on Windows for
-pywebview's `edgechromium` (WebView2) backend — uncomment that line, or
-just `pip install pythonnet` alongside the rest. WebView2 itself ships with
-current Windows 10/11 by default, so it shouldn't need a separate install.
+If no valid data arrives for 3 seconds, the status pill shows `no data` and
+nothing is logged until it returns.
 
-## Running in development
+`parameters_22.csv` is first in the list, but it is for the slower standard-UDS
+`22` mode, which is only usable with `Simulated` here. With real hardware,
+choose a `parameters_3e_*.csv` file.
 
-```bash
-python app.py
-```
-
-On first launch, use the **Setup** tab, pick interface `Simulated (no
-hardware)`, pick a parameter CSV (e.g. `parameters_3e_S50.csv`), and hit
-Connect — this needs no hardware and is how the app has been tested so far.
-For real hardware, pick `J2534` (needs the vendor's J2534 DLL — Tactrix
-ships one — installed separately, same as VW_Flash itself) or `USBISOTP`
-(needs a serial port / COM port, e.g. a Macchina A0).
-
-`python verify_backend.py` runs a fast headless sanity check of the
-backend + CSV output against `configs/parameters_3e_S50.csv`, no UI needed.
-
-## Building the portable .exe
-
-Must be built **on Windows** — PyInstaller does not cross-compile.
-
-```bash
-pip install pyinstaller
-pyinstaller build.spec
-```
-
-Output: `dist/VW-HSL-Logger.exe`. It's a single-file build; `ui/` and the
-default `configs/*.csv` are bundled inside it. On first run, the app
-creates writable `configs/` and `logs/` folders **next to the .exe** and
-seeds `configs/` from the bundled defaults — so the result stays a
-genuinely portable "one exe + one folder beside it" app, and you can drop
-your own parameter CSVs into that `configs/` folder without rebuilding.
-
-This has been spec-validated (built successfully as a macOS binary from
-this same spec, and the resource-path/first-run-seeding logic was
-confirmed working) but **the actual Windows exe has not been produced or
-tested yet** — that's the next thing to do once you're on Windows.
+**Safety:** do not operate the app while driving. Have a passenger do it, or
+review the log afterwards.
 
 ## Where the channel definitions come from
 
@@ -125,7 +62,49 @@ calibration. `parameters_3e_*.csv` are for `3E`/HSL bulk-read mode (fast,
 needs the ECU's application software to already contain a compatible
 logging patch); `parameters_22.csv` is for the slower standard-UDS `22`
 mode, which the app currently does not implement (see logger_engine.py's
-docstring — only 3E/HSL is ported).
+docstring — only 3E/HSL is ported). The shipped files are unmodified copies from
+VW_Flash.
+
+To add your own, put the CSV in the `configs/` folder beside the exe. Equations
+may use arithmetic, comparisons, `a if b else c`, the names in the `Assign To`
+column, and `abs`, `min`, `max`, `round`, `pow`, `int` and `float`.
+
+## Development
+
+Python 3.11 or newer. Simulated mode and the tests also run on macOS and Linux.
+
+```bash
+python -m pip install -r requirements-dev.txt
+python app.py
+python -m pytest
+```
+
+To build the exe, use **32-bit Python on Windows**. J2534 driver DLLs are 32-bit
+and cannot be loaded by a 64-bit program.
+
+```bash
+python packaging/collect_licenses.py
+python -m PyInstaller build.spec
+```
+
+GitHub Actions does this for every push, then runs the built exe through a short
+Simulated log. Pushing a `v*` tag publishes the release.
+
+```
+app.py                 window and the functions the page can call
+smoke_test.py          drives the built exe in CI (--smoke-test)
+backend/
+  logger_engine.py     ECU polling, decoding, CSV output (from simos_hsl.py)
+  simulated_engine.py  synthetic data, no hardware needed
+  equation.py          safe evaluator for the CSVs' Equation column
+  connections/         J2534 and USB-ISOTP, from VW_Flash
+ui/                    the page: plain HTML, CSS and JavaScript
+configs/               parameter CSVs, one per ECU software version
+tests/                 includes requests and rows recorded from the original code
+```
+
+Not included: `22` mode, maths channels beyond HP/TQ, log triggers, and editable
+table breakpoints.
 
 ## License
 
@@ -133,3 +112,5 @@ docstring — only 3E/HSL is ported).
 VW_Flash (`backend/connections/`, `configs/`, and the protocol in
 `backend/logger_engine.py`) stay under BSD-2-Clause, see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+Not affiliated with or endorsed by Volkswagen, Audi, Tactrix or Macchina.

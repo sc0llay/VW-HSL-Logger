@@ -1,0 +1,20 @@
+[project]
+name = "vw-hsl-logger"
+version = "1.0.0"
+description = "Live data logger for VW/Audi Simos18 ECUs over J2534 or USB-ISOTP"
+readme = "README.md"
+license = "MIT AND BSD-2-Clause"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = [".", "tests"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+# Kept as close to upstream VW_Flash as possible
+extend-exclude = ["backend/connections"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B"]
+ignore = ["B905"]

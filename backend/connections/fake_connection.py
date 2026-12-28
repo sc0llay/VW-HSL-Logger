@@ -1,3 +1,6 @@
+# From VW_Flash (https://github.com/bri3d/VW_Flash), BSD-2-Clause, unmodified.
+# See THIRD_PARTY_NOTICES.md. Not used by the app.
+
 from udsoncan.connections import BaseConnection
 from udsoncan.exceptions import TimeoutException
 

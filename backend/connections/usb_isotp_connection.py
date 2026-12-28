@@ -1,3 +1,6 @@
+# From VW_Flash (https://github.com/bri3d/VW_Flash), BSD-2-Clause.
+# See THIRD_PARTY_NOTICES.md. Change from upstream: empty_rxqueue() empties the queue.
+
 from udsoncan.connections import BaseConnection
 from udsoncan.exceptions import TimeoutException
 
@@ -171,4 +174,5 @@ class USBISOTPConnection(BaseConnection):
         return frame
 
     def empty_rxqueue(self):
-        self.rxqueue.empty()
+        while not self.rxqueue.empty():
+            self.rxqueue.get()

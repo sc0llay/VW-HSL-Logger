@@ -21,6 +21,15 @@
   function $(id) { return document.getElementById(id); }
   function api() { return window.pywebview && window.pywebview.api; }
   function cssId(name) { return name.replace(/[^a-zA-Z0-9]/g, '_'); }
+  // Channel names, units and file names come from user-supplied CSVs
+  function esc(text) {
+    return String(text).replace(/[&<>"']/g, function (ch) { return '&#' + ch.charCodeAt(0) + ';'; });
+  }
+  // Knock channels are defined from 0 down to -5, so put the limits in order
+  function channelRange(c) {
+    var lo = Math.min(c.progMin, c.progMax), hi = Math.max(c.progMin, c.progMax);
+    return { lo: lo, hi: hi > lo ? hi : lo + 1 };
+  }
   function fmtVal(v) {
     if (typeof v !== 'number' || isNaN(v)) return '--';
     return (Math.round(v * 100) / 100).toString();
@@ -84,9 +93,14 @@
   }
 
   function doDisconnect() {
-    if (state.logging) doStopLogging();
-    api().disconnect().then(function () {
+    $('connectBtn').disabled = true;
+    var stopped = state.logging ? doStopLogging() : Promise.resolve();
+    stopped.then(function () { return api().disconnect(); }).catch(function (err) {
+      setError(String(err));
+    }).then(function () {
       state.connected = false;
+      showStopped();
+      $('connectBtn').disabled = false;
       $('connDot').classList.remove('on');
       $('connText').textContent = 'Disconnected';
       $('connectBtn').textContent = 'Connect';
@@ -97,6 +111,8 @@
 
   function onConnected(channels, iface, config) {
     state.connected = true;
+    state.iface = iface;
+    state.receiving = true;
     state.channels = channels;
     state.channelByName = {};
     state.history = {};
@@ -132,6 +148,7 @@
     var fps = parseInt($('fpsInput').value, 10) || 20;
     $('startStopBtn').disabled = true;
     api().start_logging(fps).then(function (res) {
+      if (!state.connected) return;  // disconnected while starting
       $('startStopBtn').disabled = false;
       if (!res.ok) { setError(res.error || 'Failed to start logging'); return; }
       state.logging = true;
@@ -147,13 +164,23 @@
   }
 
   function doStopLogging() {
-    api().stop_logging().then(function () {
-      state.logging = false;
-      $('startStopBtn').textContent = 'Start log';
-      $('startStopBtn').classList.remove('stop');
-      $('startStopBtn').classList.add('primary');
-      stopStatusPoll();
-    });
+    return api().stop_logging().then(showStopped, function (err) { setError(String(err)); });
+  }
+
+  function showReceiving(receiving) {
+    if (receiving === state.receiving) return;
+    state.receiving = receiving;
+    $('connDot').classList.toggle('on', receiving);
+    $('connText').textContent = state.iface + (receiving ? '' : ' · no data');
+  }
+
+  function showStopped() {
+    state.logging = false;
+    if (state.connected) showReceiving(true);
+    $('startStopBtn').textContent = 'Start log';
+    $('startStopBtn').classList.remove('stop');
+    $('startStopBtn').classList.add('primary');
+    stopStatusPoll();
   }
 
   var statusTimer = null;
@@ -161,11 +188,17 @@
     stopStatusPoll();
     statusTimer = setInterval(function () {
       api().get_status().then(function (s) {
+        if (s.error && state.logging) {  // e.g. the disk is full
+          doStopLogging();
+          setError('Logging stopped: ' + s.error);
+          return;
+        }
+        if (state.logging) showReceiving(s.receiving);
         var mins = Math.floor(s.elapsed / 60);
         var secs = Math.floor(s.elapsed % 60);
         $('logStatusPill').textContent =
           (mins < 10 ? '0' : '') + mins + ':' + (secs < 10 ? '0' : '') + secs + ' · ' + s.rows + ' rows';
-      });
+      }).catch(function () {});
     }, 1000);
   }
   function stopStatusPoll() {
@@ -180,7 +213,10 @@
   };
 
   function ingestSample(sample) {
-    var now = state.logStartMs ? (Date.now() - state.logStartMs) : 0;
+    // Samples arrive in batches, so use the time each one was taken
+    var taken = Date.parse(sample.time);
+    if (isNaN(taken)) taken = Date.now();
+    var now = state.logStartMs ? (taken - state.logStartMs) : 0;
     state.channels.forEach(function (c) {
       var v = sample[c.name];
       if (v === undefined) return;
@@ -248,7 +284,7 @@
       var buf = state.history[name] || [];
       var last = buf.length ? buf[buf.length - 1].v : undefined;
       return '<span class="leg"><span class="sw" style="background:' + state.traceColorOf[name] + '"></span>' +
-        name + ' ' + fmtVal(last) + ' ' + (c ? c.unit : '') + '</span>';
+        esc(name) + ' ' + fmtVal(last) + ' ' + (c ? esc(c.unit) : '') + '</span>';
     }).join('');
   }
 
@@ -291,8 +327,7 @@
       if (!c) return;
       var buf = (state.history[name] || []).filter(function (p) { return p.t >= minT; });
       if (buf.length < 2) return;
-      var lo = c.progMin, hi = c.progMax;
-      if (hi <= lo) hi = lo + 1;
+      var range = channelRange(c), lo = range.lo, hi = range.hi;
 
       ctx.beginPath();
       buf.forEach(function (p, i) {
@@ -321,8 +356,8 @@
     var el = $('tiles');
     el.innerHTML = state.channels.map(function (c) {
       return '<div class="tile" id="tile_' + cssId(c.name) + '">' +
-        '<div class="l">' + c.name + '</div>' +
-        '<div class="v">--<span>' + c.unit + '</span></div>' +
+        '<div class="l">' + esc(c.name) + '</div>' +
+        '<div class="v">--<span>' + esc(c.unit) + '</span></div>' +
         '</div>';
     }).join('');
   }
@@ -337,7 +372,7 @@
       var sev = '';
       if (c.warnMax !== undefined && c.warnMax !== null && v >= c.warnMax) sev = 'warn';
       tile.className = 'tile ' + sev;
-      tile.querySelector('.v').innerHTML = fmtVal(v) + '<span>' + c.unit + '</span>';
+      tile.querySelector('.v').innerHTML = fmtVal(v) + '<span>' + esc(c.unit) + '</span>';
     });
   }
 
@@ -345,7 +380,7 @@
   function buildAxisSelects() {
     ['axisX', 'axisY', 'axisZ'].forEach(function (id) {
       $(id).innerHTML = state.channels.map(function (c) {
-        return '<option value="' + c.name + '">' + c.name + '</option>';
+        return '<option value="' + esc(c.name) + '">' + esc(c.name) + '</option>';
       }).join('');
     });
     if (state.channels.length > 2) {
@@ -353,14 +388,14 @@
       $('axisY').value = state.channels[1].name;
       $('axisZ').value = state.channels[2].name;
     }
-    ['axisX', 'axisY', 'axisZ'].forEach(function (id) {
-      $(id).addEventListener('change', function () { resetTable(); requestRender(); });
-    });
     resetTable();
   }
 
+  ['axisX', 'axisY', 'axisZ'].forEach(function (id) {
+    $(id).addEventListener('change', function () { resetTable(); requestRender(); });
+  });
+
   function linspace(lo, hi, n) {
-    if (hi <= lo) hi = lo + 1;
     var out = [];
     for (var i = 0; i < n; i++) { out.push(lo + (hi - lo) * i / (n - 1)); }
     return out;
@@ -382,8 +417,9 @@
       state.table = { x: null, y: null, z: null, xBins: [], yBins: [], cells: null };
       return;
     }
-    var xBins = linspace(xc.progMin, xc.progMax, TABLE_BINS);
-    var yBins = linspace(yc.progMin, yc.progMax, TABLE_BINS);
+    var xRange = channelRange(xc), yRange = channelRange(yc);
+    var xBins = linspace(xRange.lo, xRange.hi, TABLE_BINS);
+    var yBins = linspace(yRange.lo, yRange.hi, TABLE_BINS);
     var cells = [];
     for (var i = 0; i < xBins.length; i++) {
       var col = [];
@@ -397,7 +433,7 @@
     var t = state.table;
     if (!t.cells) return;
     var xv = sample[t.x], yv = sample[t.y], zv = sample[t.z];
-    if (xv === undefined || yv === undefined || zv === undefined) return;
+    if (!isFinite(xv) || !isFinite(yv) || !isFinite(zv)) return;
     var xi = nearestIdx(t.xBins, xv);
     var yi = nearestIdx(t.yBins, yv);
     var cell = t.cells[xi][yi];
@@ -450,7 +486,7 @@
   function init() {
     api().list_param_configs().then(function (files) {
       $('configSelect').innerHTML = files.map(function (f) {
-        return '<option value="' + f + '">' + f + '</option>';
+        return '<option value="' + esc(f) + '">' + esc(f) + '</option>';
       }).join('');
     });
     window.addEventListener('resize', requestRender);

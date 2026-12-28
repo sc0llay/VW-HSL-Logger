@@ -1,6 +1,8 @@
 # PyInstaller spec for a portable, single-file Windows build.
-# Build on Windows (PyInstaller does not cross-compile):
-#   pip install -r requirements.txt pyinstaller
+# Build on Windows with 32-bit Python (PyInstaller does not cross-compile, and
+# J2534 driver DLLs are 32-bit):
+#   pip install -r requirements-dev.txt
+#   python packaging/collect_licenses.py
 #   pyinstaller build.spec
 # Output: dist/VW-HSL-Logger.exe
 #
@@ -10,6 +12,45 @@
 # from the bundled defaults on first run, so the result is a single
 # portable exe that, once run, keeps its state in a folder beside it.
 
+import re
+import sys
+
+from PyInstaller.utils.win32.versioninfo import (
+    FixedFileInfo,
+    StringFileInfo,
+    StringStruct,
+    StringTable,
+    VarFileInfo,
+    VarStruct,
+    VSVersionInfo,
+)
+
+with open("app.py", encoding="utf-8") as f:
+    VERSION = re.search(r'^__version__ = "(.+)"', f.read(), re.M).group(1)
+numbers = tuple(int(n) for n in VERSION.split(".")) + (0,)
+
+version_info = VSVersionInfo(
+    ffi=FixedFileInfo(filevers=numbers, prodvers=numbers),
+    kids=[
+        StringFileInfo(
+            [
+                StringTable(
+                    "040904B0",
+                    [
+                        StringStruct("FileDescription", "VW HSL Logger"),
+                        StringStruct("FileVersion", VERSION),
+                        StringStruct("LegalCopyright", "MIT License, see GitHub"),
+                        StringStruct("OriginalFilename", "VW-HSL-Logger.exe"),
+                        StringStruct("ProductName", "VW HSL Logger"),
+                        StringStruct("ProductVersion", VERSION),
+                    ],
+                )
+            ]
+        ),
+        VarFileInfo([VarStruct("Translation", [1033, 1200])]),
+    ],
+)
+
 a = Analysis(
     ["app.py"],
     pathex=[],
@@ -17,6 +58,7 @@ a = Analysis(
     datas=[
         ("ui", "ui"),
         ("configs", "configs"),
+        ("THIRD_PARTY_LICENSES.txt", "."),
     ],
     hiddenimports=[
         "webview.platforms.edgechromium",
@@ -62,4 +104,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    version=version_info if sys.platform == "win32" else None,
 )

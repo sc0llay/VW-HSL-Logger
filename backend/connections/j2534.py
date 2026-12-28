@@ -1,3 +1,8 @@
+# From VW_Flash (https://github.com/bri3d/VW_Flash), BSD-2-Clause.
+# See THIRD_PARTY_NOTICES.md. Changes from upstream, error paths only:
+# PassThruReadMsgs() returns on a device error instead of looping forever, and
+# vendor-specific error codes map to ERR_FAILED instead of raising.
+
 import ctypes
 from ctypes import (
     Structure,
@@ -255,6 +260,8 @@ class J2534:
                 return None, None, 0
             elif pMsg.RxStatus == 0:
                 return Error_ID(result), bytes(pMsg.Data[4 : pMsg.DataSize]), pNumMsgs
+            elif Error_ID(result) != Error_ID.ERR_SUCCESS:
+                return Error_ID(result), None, 0
             # else:
             #    self.logger.debug("No valid response received: " + str(pMsg.RxStatus) + " - " + str(bytes(pMsg.Data[0:pMsg.DataSize])) + " - " + str(pMsg.Error_ID(result)))
 
@@ -447,6 +454,11 @@ class Error_ID(Enum):
     ERR_NOT_UNIQUE = 0x18
     ERR_INVALID_BAUDRATE = 0x19
     ERR_INVALID_DEVICE_ID = 0x1A
+
+    @classmethod
+    def _missing_(cls, value):
+        logging.getLogger("J2534").debug("Unknown J2534 error code 0x%X", value)
+        return cls.ERR_FAILED
 
 
 class Protocol_ID(Enum):

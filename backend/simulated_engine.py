@@ -46,12 +46,8 @@ class SimulatedEngine(LoggerEngine):
         # sine parameters so each run looks the same and channels don't
         # all move in lockstep.
         rng = random.Random(0)
-        self._sim_phase = {
-            id(p): rng.uniform(0, math.tau) for p in self.params if not p["virtual"]
-        }
-        self._sim_freq = {
-            id(p): rng.uniform(0.05, 0.3) for p in self.params if not p["virtual"]
-        }
+        self._sim_phase = {id(p): rng.uniform(0, math.tau) for p in self.params if not p["virtual"]}
+        self._sim_freq = {id(p): rng.uniform(0.05, 0.3) for p in self.params if not p["virtual"]}
 
     def _poll_once(self):
         t = time.time() - self._sim_start

@@ -40,6 +40,12 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## Everything else in the exe
+
+The Windows exe also contains Python and the packages listed in
+`requirements.txt`. Their full licence texts are in `THIRD_PARTY_LICENSES.txt`,
+which is attached to every release and bundled inside the exe.
+
 ## udsoncan
 
 This application depends on [udsoncan](https://github.com/pylessard/python-udsoncan)

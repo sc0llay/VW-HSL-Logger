@@ -1,8 +1,14 @@
+# From VW_Flash (https://github.com/bri3d/VW_Flash), BSD-2-Clause.
+# See THIRD_PARTY_NOTICES.md. Changes from upstream, error paths only: failing to
+# open the device, channel or filter raises instead of being ignored, and empty
+# reads after a device error are no longer queued as ECU replies.
+
 from udsoncan.connections import BaseConnection
 from udsoncan.exceptions import TimeoutException
 
 import queue
 import threading
+import time
 
 from .j2534 import J2534
 from .j2534 import Protocol_ID
@@ -53,7 +59,8 @@ class J2534Connection(BaseConnection):
         self.baudrate = 500000
 
         # Open the interface (connect to the DLL)
-        _, self.devID = self.interface.PassThruOpen()
+        self.result, self.devID = self.interface.PassThruOpen()
+        self.check_result("open the J2534 device")
 
         if debug:
             self.interface.PassThruIoctl(
@@ -82,11 +89,13 @@ class J2534Connection(BaseConnection):
         self.result, self.channelID = self.interface.PassThruConnect(
             self.devID, self.protocol.value, self.baudrate
         )
+        self.check_result("connect to the CAN bus", close_device=True)
 
         # Set the filters and clear the read buffer (filters will be set based on tx/rxids)
         self.result = self.interface.PassThruStartMsgFilter(
             self.channelID, self.protocol.value
         )
+        self.check_result("set the message filter", close_device=True)
         self.result = self.interface.PassThruIoctl(
             self.channelID, Ioctl_ID.CLEAR_RX_BUFFER
         )
@@ -132,6 +141,15 @@ class J2534Connection(BaseConnection):
         self.exit_requested = False
         self.opened = False
 
+    def check_result(self, action, close_device=False):
+        if self.result == Error_ID.ERR_SUCCESS:
+            return
+        code = self.result.name
+        detail = self.interface.PassThruGetLastError().value.decode("ascii", "replace")
+        if close_device:
+            self.interface.PassThruClose(self.devID)
+        raise RuntimeError("Could not %s: %s %s" % (action, code, detail))
+
     def resetCable(self):
         self.logger.info("Resetting cable/filter with Txid: " + str(hex(self.txid)))
         self.logger.info("Resetting cable/filter with rxid: " + str(hex(self.rxid)))
@@ -166,12 +184,14 @@ class J2534Connection(BaseConnection):
         while not self.exit_requested:
 
             try:
-                _result, data, _numMessages = self.interface.PassThruReadMsgs(
+                result, data, _numMessages = self.interface.PassThruReadMsgs(
                     self.channelID, self.protocol.value, 1, 1
                 )
 
-                if data is not None:
+                if data:
                     self.rxqueue.put(data)
+                elif result not in (None, Error_ID.ERR_SUCCESS, Error_ID.ERR_TIMEOUT):
+                    time.sleep(0.01)  # device lost: do not spin
             except Exception:
                 self.logger.critical("Exiting J2534 rx thread")
                 self.exit_requested = True

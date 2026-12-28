@@ -1,6 +1,7 @@
 # Adapted from VW_Flash (https://github.com/bri3d/VW_Flash), BSD-2-Clause.
-# See THIRD_PARTY_NOTICES.md. Only change from upstream: constants import path
-# and the fallback branch (no FakeConnection testdata is vendored here since
+# See THIRD_PARTY_NOTICES.md. Changes from upstream: constants import path, lazy
+# J2534 import, a clear error for a missing port, and the fallback branch (no
+# FakeConnection testdata is vendored here since
 # this app's simulated mode is handled entirely in backend/simulated_engine.py,
 # not via a byte-for-byte request/response replay connection).
 
@@ -9,11 +10,6 @@ import math
 from udsoncan.connections import IsoTPSocketConnection
 
 from typing import Optional
-
-try:
-    from .j2534_connection import J2534Connection
-except Exception as e:
-    print(e)
 
 from .. import constants
 
@@ -49,6 +45,12 @@ def connection_setup(
         conn = IsoTPSocketConnection(can_interface, rxid=rxid, txid=txid, params=params)
         conn.tpsock.set_opts(txpad=0x55, tx_stmin=st_min)
     elif interface == "J2534":
+        # Windows only, so a failure here must reach the user, not a hidden console
+        try:
+            from .j2534_connection import J2534Connection
+        except ImportError as exc:
+            raise RuntimeError("J2534 is only available on Windows (%s)" % exc) from exc
+
         if interface_path:
             conn = J2534Connection(
                 windll=interface_path,
@@ -69,8 +71,10 @@ def connection_setup(
 
         if interface_path:
             device_address = interface_path
-        else:
+        elif "_" in interface:
             device_address = interface.split("_")[1]
+        else:
+            raise ValueError("Enter the serial port of the USB-ISOTP adapter, e.g. COM5")
 
         conn = USBISOTPConnection(
             interface_name=device_address,

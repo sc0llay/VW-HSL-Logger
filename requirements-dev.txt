@@ -1,0 +1,5 @@
+-r requirements.txt
+pyinstaller==6.21.0
+pyinstaller-hooks-contrib==2026.11
+pytest==9.2.0
+ruff==0.17.8

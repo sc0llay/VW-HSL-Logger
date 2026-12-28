@@ -9,3 +9,9 @@ dist/
 *.spec.bak
 .DS_Store
 Thumbs.db
+
+THIRD_PARTY_LICENSES.txt
+smoke-test.json
+app.log.*
+.pytest_cache/
+.ruff_cache/
