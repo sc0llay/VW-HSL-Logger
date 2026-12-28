@@ -285,6 +285,8 @@ def main():
     logger.info("VW HSL Logger %s", __version__)
     _ensure_configs_dir()
     smoke_test = "--smoke-test" in sys.argv
+    if smoke_test:
+        logging.getLogger("pywebview").setLevel(logging.DEBUG)
     exit_code = 0
 
     api_obj = Api()

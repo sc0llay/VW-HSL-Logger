@@ -28,6 +28,12 @@ def run(window, api, renderer, app_dir):
         def js(code):
             return window.evaluate_js(code)
 
+        # The first WebView2 start on a clean machine can take a while
+        started = time.time()
+        loaded = window.events.loaded.wait(90)
+        result["load_seconds"] = round(time.time() - started, 1)
+        assert loaded, "the page did not load"
+
         if sys.platform == "win32":
             assert renderer == "edgechromium", "WebView2 is not in use"
             importlib.import_module("backend.connections.j2534_connection")
